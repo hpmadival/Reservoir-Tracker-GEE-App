@@ -1,0 +1,50 @@
+name: Update reservoir data
+
+on:
+  schedule:
+    - cron: "30 1 * * 1"   # every Monday at 07:00 India time (01:30 UTC)
+  workflow_dispatch:        # adds a "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Earth Engine
+        run: pip install -r requirements.txt
+
+      - name: Measure new satellite dates
+        env:
+          EE_SERVICE_ACCOUNT_KEY: ${{ secrets.EE_SERVICE_ACCOUNT_KEY }}
+          EE_PROJECT: ${{ secrets.EE_PROJECT }}
+        run: |
+          if [ -z "$EE_SERVICE_ACCOUNT_KEY" ]; then
+            echo "The secret EE_SERVICE_ACCOUNT_KEY is not set yet. See README, step 3."
+            exit 1
+          fi
+          python scripts/update-data.py
+
+      - name: Save the new data to the repository
+        run: |
+          git config user.name "reservoir-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docs/data
+          if git diff --cached --quiet; then
+            echo "No new satellite dates this week."
+          else
+            git commit -m "Weekly reservoir data update"
+            git push
+          fi
