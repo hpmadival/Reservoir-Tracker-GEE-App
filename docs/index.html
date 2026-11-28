@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reservoir Water Spread Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --ink:#1d2733; --muted:#5b6775; --line:#dde3ea; --blue:#1f6fd1; --bg:#f6f8fb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#0f3b66; color:#fff; padding:22px 24px; }
+  header h1 { margin:0 0 4px; font-size:24px; }
+  header p { margin:0; opacity:.85; font-size:14px; }
+  main { max-width:1100px; margin:0 auto; padding:20px; }
+  .row { display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-bottom:16px; }
+  select { font-size:16px; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; min-width:280px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px; }
+  .card .label { font-size:12px; color:var(--muted); }
+  .card .value { font-size:24px; font-weight:600; margin-top:4px; }
+  .grid { display:grid; grid-template-columns:2fr 1fr; gap:14px; }
+  @media (max-width: 800px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px; }
+  #chartBox { height:360px; }
+  #map { height:360px; border-radius:6px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.5; }
+  .empty { background:#fff8e6; border:1px solid #f0d58a; padding:14px; border-radius:8px; margin-bottom:16px; display:none; }
+  a { color:var(--blue); }
+  h2 { font-size:16px; margin:0 0 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Reservoir Water Spread Tracker</h1>
+  <p>Water surface area of Karnataka reservoirs, measured from Sentinel-2 satellite pictures and updated automatically every week.</p>
+</header>
+<main>
+  <div class="empty" id="empty">
+    <strong>No data yet.</strong> The weekly update has not run. Open the repository's <em>Actions</em> tab,
+    choose <em>Update reservoir data</em> and press <em>Run workflow</em> (see README step 3).
+  </div>
+
+  <div class="row">
+    <label for="pick"><strong>Reservoir</strong></label>
+    <select id="pick"></select>
+    <a id="download" href="#">Download this table (CSV)</a>
+  </div>
+
+  <div class="cards">
+    <div class="card"><div class="label">Latest water area</div><div class="value" id="cLatest">-</div></div>
+    <div class="card"><div class="label">Compared with the highest on record</div><div class="value" id="cPercent">-</div></div>
+    <div class="card"><div class="label">Latest clear satellite date</div><div class="value" id="cDate">-</div></div>
+    <div class="card"><div class="label">Clear dates on record</div><div class="value" id="cCount">-</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel"><h2>Water area over time (sq km)</h2><div id="chartBox"><canvas id="chart"></canvas></div></div>
+    <div class="panel"><h2>Reservoir outline</h2><div id="map"></div></div>
+  </div>
+
+  <div class="panel" style="margin-top:14px">
+    <h2>How this works</h2>
+    <p class="note">
+      Each Sentinel-2 picture (about every 5 days) is checked for clouds with Google's Cloud Score+ product.
+      A pixel counts as water when the water index MNDWI, made from the green and shortwave infrared bands, is above zero.
+      The water pixels inside the reservoir outline are added up to give the area. The outline is the largest area
+      that was ever water between 1984 and 2021 (JRC Global Surface Water). Dates where less than 80% of the reservoir
+      was cloud free are left out, so the monsoon months have gaps.
+      Water area is not the same as stored volume, but the two rise and fall together.
+    </p>
+    <p class="note">Dashed parts of the line are gaps longer than 30 days with no clear picture (usually the monsoon).</p>
+    <p class="note" id="updated"></p>
+  </div>
+</main>
+
+<script>
+let chart, map, outlineLayer;
+
+function fmt(n, d = 1) { return n == null ? '-' : Number(n).toFixed(d); }
+
+function parseCsv(text) {
+  const lines = text.trim().split(/\r?\n/).slice(1);
+  return lines.filter(Boolean).map(l => {
+    const [date, area, clear] = l.split(',');
+    return { date, area: parseFloat(area), clear: parseFloat(clear) };
+  });
+}
+
+function niceDate(iso) {
+  return new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+async function show(res) {
+  document.getElementById('download').href = `data/${res.slug}.csv`;
+  let rows = [];
+  try {
+    const r = await fetch(`data/${res.slug}.csv`, { cache: 'no-store' });
+    if (r.ok) rows = parseCsv(await r.text());
+  } catch (e) { /* no data yet */ }
+
+  const highest = rows.length ? Math.max(...rows.map(r => r.area)) : null;
+  const latest = rows.length ? rows[rows.length - 1] : null;
+  document.getElementById('cLatest').textContent = latest ? `${fmt(latest.area)} sq km` : '-';
+  document.getElementById('cPercent').textContent = latest ? `${fmt(100 * latest.area / highest, 0)}%` : '-';
+  document.getElementById('cDate').textContent = latest ? niceDate(latest.date) : '-';
+  document.getElementById('cCount').textContent = rows.length || '-';
+
+  const data = rows.map(r => ({ x: r.date, y: r.area }));
+  if (chart) chart.destroy();
+  chart = new Chart(document.getElementById('chart'), {
+    type: 'line',
+    data: { datasets: [{ label: 'Water area (sq km)', data, borderColor: '#1f6fd1', backgroundColor: '#1f6fd1',
+                         pointRadius: 2.5, borderWidth: 1.5, tension: 0.2,
+                         segment: { borderDash: c => (new Date(c.p1.raw.x) - new Date(c.p0.raw.x)) > 30 * 864e5 ? [5, 5] : undefined } }] },
+    options: {
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false },
+                 tooltip: { callbacks: { label: c => `${fmt(c.parsed.y, 2)} sq km` } } },
+      scales: { x: { type: 'time', time: { unit: 'month', tooltipFormat: 'd MMM yyyy' }, title: { display: true, text: 'Date' } },
+                y: { title: { display: true, text: 'Water area (sq km)' }, beginAtZero: false } }
+    }
+  });
+
+  if (!map) {
+    map = L.map('map');
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { attribution: 'Imagery: Esri', maxZoom: 18 }).addTo(map);
+  }
+  if (outlineLayer) map.removeLayer(outlineLayer);
+  try {
+    const g = await fetch(`data/outlines/${res.slug}.geojson`, { cache: 'no-store' });
+    if (!g.ok) throw new Error('no outline');
+    outlineLayer = L.geoJSON(await g.json(), { style: { color: '#ff3b30', weight: 2, fillOpacity: 0.1 } }).addTo(map);
+    map.invalidateSize();
+    map.fitBounds(outlineLayer.getBounds(), { padding: [10, 10] });
+  } catch (e) {
+    outlineLayer = L.marker([res.lat, res.lon]).addTo(map);
+    map.setView([res.lat, res.lon], 11);
+  }
+}
+
+async function start() {
+  let reservoirs;
+  try {
+    const r = await fetch('data/index.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error();
+    const idx = await r.json();
+    reservoirs = idx.reservoirs;
+    document.getElementById('updated').textContent = `Last updated: ${idx.updated}`;
+  } catch (e) {
+    const r = await fetch('reservoirs.json');
+    reservoirs = await r.json();
+    document.getElementById('empty').style.display = 'block';
+  }
+  const pick = document.getElementById('pick');
+  reservoirs.forEach((res, i) => pick.add(new Option(res.name, i)));
+  pick.onchange = () => show(reservoirs[pick.value]);
+  show(reservoirs[0]);
+}
+start();
+</script>
+</body>
+</html>

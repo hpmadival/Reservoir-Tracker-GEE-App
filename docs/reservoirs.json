@@ -1,0 +1,8 @@
+[
+  {"name": "Linganamakki (Sharavathi)", "slug": "linganamakki", "lat": 14.1756, "lon": 74.8463, "radiusKm": 45},
+  {"name": "Supa (Kali)", "slug": "supa", "lat": 15.2761, "lon": 74.5267, "radiusKm": 30},
+  {"name": "Hidkal (Ghataprabha)", "slug": "hidkal", "lat": 16.1431, "lon": 74.6428, "radiusKm": 30},
+  {"name": "Almatti (Krishna)", "slug": "almatti", "lat": 16.3310, "lon": 75.8880, "radiusKm": 70},
+  {"name": "Tungabhadra", "slug": "tungabhadra", "lat": 15.2690, "lon": 76.3360, "radiusKm": 40},
+  {"name": "Krishna Raja Sagara (Kaveri)", "slug": "krs", "lat": 12.4240, "lon": 76.5726, "radiusKm": 25}
+]
